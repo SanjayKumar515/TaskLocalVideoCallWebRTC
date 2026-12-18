@@ -2,6 +2,7 @@ package com.videocallapp.p2p
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
@@ -32,7 +33,7 @@ class AudioFocusAndRoutingManager(
         listener.onAudioInterruption(true, "Audio interrupted by another app or phone call")
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-        listener.onAudioInterruption(true, "Audio temporarily ducked by system")
+        // Do not mute the active voice call microphone for transient notification ducks.
       }
       AudioManager.AUDIOFOCUS_GAIN -> {
         if (isActiveForCall) {
@@ -59,8 +60,7 @@ class AudioFocusAndRoutingManager(
   fun toggleSpeaker(): Boolean {
     speakerEnabled = !speakerEnabled
     if (isActiveForCall) {
-      @Suppress("DEPRECATION")
-      audioManager.isSpeakerphoneOn = speakerEnabled
+      applySpeakerRouting()
     }
     listener.onSpeakerStateChanged(speakerEnabled)
     return speakerEnabled
@@ -73,6 +73,9 @@ class AudioFocusAndRoutingManager(
     isActiveForCall = false
     abandonFocus()
     try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        audioManager.clearCommunicationDevice()
+      }
       @Suppress("DEPRECATION")
       audioManager.isSpeakerphoneOn = previousSpeakerphone
       audioManager.mode = previousMode
@@ -83,9 +86,43 @@ class AudioFocusAndRoutingManager(
   private fun applyCallAudioRouting() {
     try {
       audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+      applySpeakerRouting()
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun applySpeakerRouting() {
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val devices = audioManager.availableCommunicationDevices
+        if (speakerEnabled) {
+          val speaker = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+          if (speaker != null) {
+            audioManager.setCommunicationDevice(speaker)
+          }
+        } else {
+          val preferred = devices.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+              it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+              it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+              it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+              it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+          }
+          if (preferred != null) {
+            audioManager.setCommunicationDevice(preferred)
+          } else {
+            audioManager.clearCommunicationDevice()
+          }
+        }
+      }
       @Suppress("DEPRECATION")
       audioManager.isSpeakerphoneOn = speakerEnabled
     } catch (_: Exception) {
+      try {
+        @Suppress("DEPRECATION")
+        audioManager.isSpeakerphoneOn = speakerEnabled
+      } catch (_: Exception) {
+      }
     }
   }
 

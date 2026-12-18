@@ -38,6 +38,7 @@ interface NativeP2PVideoCallModule {
   setKeepScreenOn(enabled: boolean): Promise<boolean>;
   getLocalNetworkInfo(): Promise<NetworkInfo>;
   checkPermissions(): Promise<PermissionStatus>;
+  markPermissionsRequested(): Promise<boolean>;
   openAppSettings(): Promise<boolean>;
   cleanup(): Promise<boolean>;
   addListener(eventName: string): void;
@@ -146,6 +147,9 @@ export const P2PVideoCall = {
   },
   async checkPermissions() {
     return getModule().checkPermissions();
+  },
+  async markPermissionsRequested() {
+    return getModule().markPermissionsRequested();
   },
   async openAppSettings() {
     return getModule().openAppSettings();

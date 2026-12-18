@@ -1,10 +1,13 @@
 package com.videocallapp.p2p
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import org.webrtc.IceCandidate
 import org.webrtc.PeerConnection
@@ -38,6 +41,7 @@ class P2PVideoCallController private constructor(
   }
 
   private val ioExecutor = Executors.newSingleThreadExecutor()
+  private val signalingConnectExecutor = Executors.newSingleThreadExecutor()
   private val mainHandler = Handler(Looper.getMainLooper())
   private val listeners = mutableSetOf<EventSink>()
 
@@ -139,6 +143,15 @@ class P2PVideoCallController private constructor(
             wasInCallBeforeDrop = false
             reconnectAttempts = 0
             updateCallState(CallState.ACTIVE, "P2P WebRTC media connected")
+            if (isPeerConnected()) {
+              sendSignaling(
+                SignalingJson.peerMediaState(
+                  currentRoomId,
+                  webRTC.isMicEnabled(),
+                  webRTC.isCameraEnabled(),
+                )
+              )
+            }
           }
           PeerConnection.IceConnectionState.DISCONNECTED -> {
             if (callState == CallState.ACTIVE) {
@@ -230,10 +243,6 @@ class P2PVideoCallController private constructor(
         "Client $deviceName ($remoteIp) joined room $currentRoomId",
         mapOf("peerName" to deviceName, "peerIp" to remoteIp, "roomId" to currentRoomId),
       )
-      // If a call was dropped by a brief Wi-Fi blip and the client reconnected, prepare for incoming offer
-      if (wasInCallBeforeDrop && callState == CallState.RECONNECTING) {
-        webRTC.createPeerConnection()
-      }
     }
 
     override fun onClientDisconnected(reason: String) {
@@ -404,7 +413,7 @@ class P2PVideoCallController private constructor(
   }
 
   fun connectToHost(ip: String, port: Int, roomId: String, onDone: () -> Unit) {
-    ioExecutor.execute {
+    signalingConnectExecutor.execute {
       if (server.isRunning()) {
         nsdManager.unregisterService()
         server.stop()
@@ -431,7 +440,7 @@ class P2PVideoCallController private constructor(
   }
 
   fun reconnectToHost(onResult: (Boolean) -> Unit) {
-    ioExecutor.execute {
+    signalingConnectExecutor.execute {
       if (role != P2PRole.CLIENT || !client.hasLastHost()) {
         onResult(false)
         return@execute
@@ -467,6 +476,16 @@ class P2PVideoCallController private constructor(
           onResult(Result.failure(IllegalStateException("Not connected to a host/peer")))
           return@execute
         }
+        if (callState == CallState.OUTGOING || callState == CallState.CONNECTING || callState == CallState.ACTIVE) {
+          onResult(Result.success(Unit))
+          return@execute
+        }
+        if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
+          val msg = "Microphone permission is required for audio/video calls"
+          emitError("PERMISSION_DENIED", msg)
+          onResult(Result.failure(IllegalStateException(msg)))
+          return@execute
+        }
         wasInCallBeforeDrop = false
         acquireWifiLock()
         webRTC.resetMediaFlags()
@@ -491,6 +510,16 @@ class P2PVideoCallController private constructor(
   fun acceptCall(onResult: (Result<Unit>) -> Unit) {
     ioExecutor.execute {
       try {
+        if (callState == CallState.CONNECTING || callState == CallState.ACTIVE) {
+          onResult(Result.success(Unit))
+          return@execute
+        }
+        if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
+          val msg = "Microphone permission is required to accept calls"
+          emitError("PERMISSION_DENIED", msg)
+          onResult(Result.failure(IllegalStateException(msg)))
+          return@execute
+        }
         wasInCallBeforeDrop = false
         acquireWifiLock()
         webRTC.resetMediaFlags()
@@ -551,6 +580,19 @@ class P2PVideoCallController private constructor(
     }
   }
 
+  fun cleanupSession() {
+    ioExecutor.execute {
+      autoReconnectScheduled.set(false)
+      wasInCallBeforeDrop = false
+      endCallInternal(notifyPeer = true, reason = "App closed", targetState = CallState.IDLE)
+      nsdManager.release()
+      client.disconnect()
+      server.stop()
+      role = P2PRole.NONE
+      currentRoomId = ""
+    }
+  }
+
   fun cleanupAll() {
     synchronized(Companion) {
       if (instance === this) {
@@ -567,6 +609,10 @@ class P2PVideoCallController private constructor(
       networkMonitor.stop()
       webRTC.releaseAll()
     }
+  }
+
+  private fun hasPermission(permission: String): Boolean {
+    return ContextCompat.checkSelfPermission(appContext, permission) == PackageManager.PERMISSION_GRANTED
   }
 
   private fun handleIncomingSignalingMessage(json: JSONObject) {
@@ -721,7 +767,7 @@ class P2PVideoCallController private constructor(
     )
     mainHandler.postDelayed({
       autoReconnectScheduled.set(false)
-      ioExecutor.execute {
+      signalingConnectExecutor.execute {
         if (role == P2PRole.CLIENT && !client.isConnected() && client.hasLastHost()) {
           client.reconnect()
         }

@@ -229,10 +229,11 @@ class NsdDiscoveryManager(
           val ipAttr = serviceInfo.attributes["ip"]?.let {
             String(it, StandardCharsets.UTF_8)
           }?.trim()
+          val rawFallbackIp = serviceInfo.host?.hostAddress?.substringBefore("%")
           val hostAddress = ipv4FromHostList
             ?: ipv4FromHost
             ?: ipAttr?.takeIf { it.isNotEmpty() }
-            ?: serviceInfo.host?.hostAddress
+            ?: rawFallbackIp?.takeIf { !it.startsWith("fe80", ignoreCase = true) }
 
           if (!hostAddress.isNullOrBlank()) {
             val roomAttr = serviceInfo.attributes["roomId"]?.let {

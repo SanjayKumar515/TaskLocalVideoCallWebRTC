@@ -32,6 +32,15 @@ describe('P2PVideoCallBridge', () => {
       endCall: jest.fn().mockResolvedValue(true),
       getCallStats: jest.fn().mockResolvedValue({ rttMs: 5, videoWidth: 1280, videoHeight: 720 }),
       copyToClipboard: jest.fn().mockResolvedValue(true),
+      checkPermissions: jest.fn().mockResolvedValue({
+        camera: true,
+        microphone: true,
+        localNetwork: true,
+        needsLocalNetworkPermission: false,
+        allGranted: true,
+        neverAskAgain: false,
+      }),
+      markPermissionsRequested: jest.fn().mockResolvedValue(true),
       addListener: jest.fn(),
       removeListeners: jest.fn(),
     };

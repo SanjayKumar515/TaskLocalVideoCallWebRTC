@@ -1,17 +1,26 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { colors } from '../theme/colors';
-import type { IncomingCallEvent } from '../types/p2p';
+import type { IncomingCallEvent, PermissionStatus } from '../types/p2p';
 import { PhoneIcon } from './Icons';
 
 interface Props {
   visible: boolean;
   incomingCall: IncomingCallEvent | null;
+  permissions?: PermissionStatus;
   onAccept: () => void;
   onReject: () => void;
+  onOpenSettings?: () => void;
 }
 
-export function IncomingCallModal({ visible, incomingCall, onAccept, onReject }: Props) {
+export function IncomingCallModal({
+  visible,
+  incomingCall,
+  permissions,
+  onAccept,
+  onReject,
+  onOpenSettings,
+}: Props) {
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
@@ -60,6 +69,24 @@ export function IncomingCallModal({ visible, incomingCall, onAccept, onReject }:
               {incomingCall.remoteIp || 'LAN Peer'} • Room {incomingCall.roomId}
             </Text>
           </View>
+
+          {permissions && !permissions.allGranted ? (
+            <View style={styles.permissionWarnBox}>
+              <Text style={styles.permissionWarnText}>
+                {permissions.neverAskAgain
+                  ? 'Camera & Microphone permissions are permanently denied. Open Settings to allow them before accepting.'
+                  : 'Camera & Microphone permissions are required to accept this video call.'}
+              </Text>
+              {permissions.neverAskAgain && onOpenSettings ? (
+                <TouchableOpacity
+                  style={styles.settingsPill}
+                  onPress={onOpenSettings}
+                  activeOpacity={0.8}>
+                  <Text style={styles.settingsPillText}>Open Settings</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
 
           <View style={styles.buttonRow}>
             <TouchableOpacity style={styles.actionCol} onPress={onReject} activeOpacity={0.8}>
@@ -203,5 +230,35 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 14,
     fontWeight: '700',
+  },
+  permissionWarnBox: {
+    marginTop: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: colors.warningSoft,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    alignItems: 'center',
+    gap: 8,
+    width: '100%',
+  },
+  permissionWarnText: {
+    color: colors.warning,
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+    lineHeight: 17,
+  },
+  settingsPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: colors.warning,
+  },
+  settingsPillText: {
+    color: '#070C18',
+    fontSize: 12,
+    fontWeight: '800',
   },
 });

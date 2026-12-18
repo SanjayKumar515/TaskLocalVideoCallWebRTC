@@ -35,7 +35,7 @@ class LocalSignalingClient(
   fun hasLastHost(): Boolean = lastIp.isNotBlank()
 
   fun connect(ip: String, port: Int, roomId: String = "") {
-    val cleanIp = ip.trim()
+    val cleanIp = ip.trim().substringBefore("%")
     if (cleanIp.isEmpty()) {
       listener.onConnectionFailed("Host IP address is required")
       return
@@ -55,11 +55,15 @@ class LocalSignalingClient(
     val deviceName = Build.MODEL ?: "Android Client"
 
     val wsClient = object : WebSocketClient(uri) {
+      private fun isCurrent(): Boolean = synchronized(lock) { client === this }
+
       override fun onOpen(handshakedata: ServerHandshake?) {
+        if (!isCurrent()) return
         send(SignalingJson.joinRoom(lastRoomId, deviceName))
       }
 
       override fun onMessage(message: String) {
+        if (!isCurrent()) return
         try {
           val json = JSONObject(message)
           val type = json.optString("type")
@@ -86,6 +90,7 @@ class LocalSignalingClient(
       }
 
       override fun onClose(code: Int, reason: String?, remote: Boolean) {
+        if (!isCurrent()) return
         val wasManual = manualClose.get()
         val wasJoined = joined.getAndSet(false)
         val msg = reason?.takeIf { it.isNotBlank() }
@@ -98,6 +103,7 @@ class LocalSignalingClient(
       }
 
       override fun onError(ex: Exception?) {
+        if (!isCurrent()) return
         val msg = ex?.message ?: "WebSocket connection error"
         if (!joined.get() && !manualClose.get()) {
           listener.onConnectionFailed(msg)

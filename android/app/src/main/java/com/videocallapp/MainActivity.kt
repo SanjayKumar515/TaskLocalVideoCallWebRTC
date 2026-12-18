@@ -21,7 +21,7 @@ class MainActivity : ReactActivity() {
 
   override fun onDestroy() {
     if (isFinishing) {
-      P2PVideoCallController.getInstance(this).cleanupAll()
+      P2PVideoCallController.getInstance(this).cleanupSession()
     }
     super.onDestroy()
   }

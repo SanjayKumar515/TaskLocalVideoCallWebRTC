@@ -108,6 +108,7 @@ export function useP2PCall() {
   const logCounterRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevStatsBytesRef = useRef<{ rx: number; tx: number; ts: number } | null>(null);
+  const permissionErrorActiveRef = useRef(false);
   const modeRef = useRef<AppMode>(mode);
   modeRef.current = mode;
 
@@ -141,8 +142,14 @@ export function useP2PCall() {
     const status = await checkMediaPermissions();
     setPermissions(prev => ({
       ...status,
-      neverAskAgain: status.allGranted ? false : prev.neverAskAgain,
+      neverAskAgain: status.allGranted
+        ? false
+        : Boolean(status.neverAskAgain || prev.neverAskAgain),
     }));
+    if (status.allGranted && permissionErrorActiveRef.current) {
+      permissionErrorActiveRef.current = false;
+      setLastError(null);
+    }
     return status;
   }, []);
 
@@ -157,10 +164,12 @@ export function useP2PCall() {
       const msg = updated.neverAskAgain
         ? 'Local Network permission permanently denied. Enable in Android App Settings.'
         : 'Local Network permission is required to host, discover, or join LAN calls.';
+      permissionErrorActiveRef.current = true;
       setLastError(msg);
       appendLog('error', msg);
       return false;
     }
+    permissionErrorActiveRef.current = false;
     appendLog('lifecycle', 'Local Network permission granted');
     setLastError(null);
     return true;
@@ -169,6 +178,7 @@ export function useP2PCall() {
   const ensurePermissions = useCallback(async (): Promise<boolean> => {
     const current = await refreshPermissions();
     if (current.allGranted) {
+      permissionErrorActiveRef.current = false;
       return true;
     }
     const requested = await requestMediaPermissions();
@@ -177,10 +187,12 @@ export function useP2PCall() {
       const msg = requested.neverAskAgain
         ? 'Required permission permanently denied. Enable Camera, Microphone, and Local Network in Settings.'
         : 'Camera, Microphone, and Local Network permissions are required for video calls.';
+      permissionErrorActiveRef.current = true;
       setLastError(msg);
       appendLog('error', msg);
       return false;
     }
+    permissionErrorActiveRef.current = false;
     appendLog('lifecycle', 'Camera, microphone & local network permissions granted');
     setLastError(null);
     return true;
@@ -409,23 +421,31 @@ export function useP2PCall() {
   // Actions
   const selectMode = useCallback(
     async (nextMode: AppMode) => {
+      permissionErrorActiveRef.current = false;
       setLastError(null);
       setMode(nextMode);
+      if (nextMode === 'host' || nextMode === 'client') {
+        await ensurePermissions();
+      }
       if (nextMode === 'client') {
-        const ok = await ensureLocalNetworkPermission();
-        if (!ok) return;
+        const latest = await refreshPermissions();
+        if (latest.needsLocalNetworkPermission && !latest.localNetwork) return;
         setDiscoveredHosts([]);
         P2PVideoCall.startDiscovery().catch(() => {});
       }
     },
-    [ensureLocalNetworkPermission],
+    [ensurePermissions, refreshPermissions],
   );
 
   const startServer = useCallback(
     async (port: number = DEFAULT_SIGNALING_PORT) => {
+      permissionErrorActiveRef.current = false;
       setLastError(null);
-      const ok = await ensureLocalNetworkPermission();
-      if (!ok) return;
+      await ensurePermissions();
+      const latest = await refreshPermissions();
+      if (latest.needsLocalNetworkPermission && !latest.localNetwork) {
+        return;
+      }
       try {
         await P2PVideoCall.startLocalServer(port);
         showToast(`Local server started on :${port}`);
@@ -434,14 +454,18 @@ export function useP2PCall() {
         setLastError(msg);
       }
     },
-    [ensureLocalNetworkPermission, showToast],
+    [ensurePermissions, refreshPermissions, showToast],
   );
 
   const stopServer = useCallback(async () => {
     await P2PVideoCall.stopLocalServer();
     setLocalPreviewActive(false);
+    setRemoteMedia(INITIAL_REMOTE_MEDIA);
+    setIncomingCall(null);
+    setCallStatusReason('');
     setPeerName('');
     setPeerIp('');
+    setJoinedRoomId('');
     setConnectionStatus('idle');
     setConnectionMessage('Server stopped');
   }, []);
@@ -526,7 +550,6 @@ export function useP2PCall() {
   const acceptCall = useCallback(async () => {
     const granted = await ensurePermissions();
     if (!granted) {
-      await P2PVideoCall.rejectCall();
       return;
     }
     setLastError(null);

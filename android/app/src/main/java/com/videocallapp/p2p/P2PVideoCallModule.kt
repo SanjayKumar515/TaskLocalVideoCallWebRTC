@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -25,7 +26,8 @@ class P2PVideoCallModule(
   private val reactContext: ReactApplicationContext,
 ) : ReactContextBaseJavaModule(reactContext) {
 
-  private val controller = P2PVideoCallController.getInstance(reactContext)
+  private val controller: P2PVideoCallController
+    get() = P2PVideoCallController.getInstance(reactContext)
   private var listenerCount = 0
 
   private val eventSink = object : P2PVideoCallController.EventSink {
@@ -246,6 +248,16 @@ class P2PVideoCallModule(
   }
 
   @ReactMethod
+  fun markPermissionsRequested(promise: Promise) {
+    reactContext
+      .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putBoolean(KEY_PERMISSIONS_REQUESTED, true)
+      .apply()
+    promise.resolve(true)
+  }
+
+  @ReactMethod
   fun checkPermissions(promise: Promise) {
     val cameraGranted = ContextCompat.checkSelfPermission(
       reactContext,
@@ -266,13 +278,32 @@ class P2PVideoCallModule(
       true
     }
 
+    val allGranted = cameraGranted && micGranted && localNetworkGranted
+    val hasPrompted = reactContext
+      .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .getBoolean(KEY_PERMISSIONS_REQUESTED, false)
+    val activity = reactContext.currentActivity
+    var neverAskAgain = false
+    if (!allGranted && hasPrompted && activity != null) {
+      if (!cameraGranted && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)) {
+        neverAskAgain = true
+      }
+      if (!micGranted && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)) {
+        neverAskAgain = true
+      }
+      if (needsLocalNetwork && !localNetworkGranted && !ActivityCompat.shouldShowRequestPermissionRationale(activity, LOCAL_NETWORK_PERMISSION)) {
+        neverAskAgain = true
+      }
+    }
+
     promise.resolve(
       Arguments.createMap().apply {
         putBoolean("camera", cameraGranted)
         putBoolean("microphone", micGranted)
         putBoolean("localNetwork", localNetworkGranted)
         putBoolean("needsLocalNetworkPermission", needsLocalNetwork)
-        putBoolean("allGranted", cameraGranted && micGranted && localNetworkGranted)
+        putBoolean("allGranted", allGranted)
+        putBoolean("neverAskAgain", neverAskAgain)
       }
     )
   }
@@ -351,5 +382,7 @@ class P2PVideoCallModule(
   companion object {
     const val NAME = "P2PVideoCall"
     private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+    private const val PREFS_NAME = "p2p_permissions"
+    private const val KEY_PERMISSIONS_REQUESTED = "permissions_requested_once"
   }
 }

@@ -1,6 +1,7 @@
 package com.videocallapp.p2p
 
 import android.content.Context
+import android.util.Log
 import android.widget.FrameLayout
 import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
@@ -17,11 +18,13 @@ class VideoRendererView(context: Context) : FrameLayout(context) {
   private var scalingType: RendererCommon.ScalingType = RendererCommon.ScalingType.SCALE_ASPECT_FILL
 
   private val measureAndLayout = Runnable {
-    measure(
-      MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-      MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
-    )
-    layout(left, top, right, bottom)
+    if (width > 0 && height > 0) {
+      measure(
+        MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+        MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+      )
+      layout(left, top, right, bottom)
+    }
   }
 
   init {
@@ -54,8 +57,19 @@ class VideoRendererView(context: Context) : FrameLayout(context) {
   }
 
   fun setZOrderOverlay(overlay: Boolean) {
+    if (zOrderMediaOverlay == overlay) return
     zOrderMediaOverlay = overlay
-    surfaceView.setZOrderMediaOverlay(overlay)
+    if (surfaceView.isAttachedToWindow) {
+      // SurfaceView z-order must be set before window attachment; re-attach safely if changed live
+      removeView(surfaceView)
+      surfaceView.setZOrderMediaOverlay(overlay)
+      addView(
+        surfaceView,
+        LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+      )
+    } else {
+      surfaceView.setZOrderMediaOverlay(overlay)
+    }
   }
 
   fun setObjectFit(fit: String) {
@@ -92,12 +106,13 @@ class VideoRendererView(context: Context) : FrameLayout(context) {
   private fun ensureInitialized() {
     if (initialized) return
     try {
-      surfaceView.init(webRTC.eglBase.eglBaseContext, null)
+      surfaceView.setZOrderMediaOverlay(zOrderMediaOverlay)
+      surfaceView.init(webRTC.getOrCreateEglBase().eglBaseContext, null)
       surfaceView.setScalingType(scalingType)
       surfaceView.setMirror(mirror)
-      surfaceView.setZOrderMediaOverlay(zOrderMediaOverlay)
       initialized = true
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to initialize VideoRendererView", e)
     }
   }
 
@@ -115,5 +130,9 @@ class VideoRendererView(context: Context) : FrameLayout(context) {
     } else {
       webRTC.unregisterLocalSink(surfaceView)
     }
+  }
+
+  companion object {
+    private const val TAG = "VideoRendererView"
   }
 }

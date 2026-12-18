@@ -34,14 +34,25 @@ export async function requestLocalNetworkPermission(): Promise<PermissionStatus>
     return current;
   }
 
-  const result = await PermissionsAndroid.request(ACCESS_LOCAL_NETWORK_PERMISSION);
-  const localNetwork = result === PermissionsAndroid.RESULTS.GRANTED;
-  const neverAskAgain = result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN;
+  await P2PVideoCall.markPermissionsRequested().catch(() => {});
+  let result: string = PermissionsAndroid.RESULTS.DENIED;
+  try {
+    result = await PermissionsAndroid.request(ACCESS_LOCAL_NETWORK_PERMISSION);
+  } catch {
+    result = PermissionsAndroid.RESULTS.DENIED;
+  }
+  const latest = await checkMediaPermissions();
+  const localNetwork =
+    latest.localNetwork || result === PermissionsAndroid.RESULTS.GRANTED;
+  const neverAskAgain =
+    !localNetwork &&
+    (Boolean(latest.neverAskAgain) ||
+      result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN);
 
   return {
-    ...current,
+    ...latest,
     localNetwork,
-    allGranted: current.camera && current.microphone && localNetwork,
+    allGranted: latest.camera && latest.microphone && localNetwork,
     neverAskAgain,
   };
 }
@@ -58,29 +69,65 @@ export async function requestMediaPermissions(): Promise<PermissionStatus> {
   }
 
   const current = await checkMediaPermissions();
-  const toRequest: Permission[] = [
-    PermissionsAndroid.PERMISSIONS.CAMERA,
-    PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
-  ];
-  if (current.needsLocalNetworkPermission) {
+  const toRequest: Permission[] = [];
+  if (!current.camera) {
+    toRequest.push(PermissionsAndroid.PERMISSIONS.CAMERA);
+  }
+  if (!current.microphone) {
+    toRequest.push(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+  }
+  if (current.needsLocalNetworkPermission && !current.localNetwork) {
     toRequest.push(ACCESS_LOCAL_NETWORK_PERMISSION);
   }
 
-  const results = await PermissionsAndroid.requestMultiple(toRequest);
+  if (toRequest.length === 0) {
+    return current;
+  }
 
-  const cameraResult = results[PermissionsAndroid.PERMISSIONS.CAMERA];
-  const micResult = results[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO];
-  const localNetResult = current.needsLocalNetworkPermission
-    ? results[ACCESS_LOCAL_NETWORK_PERMISSION]
-    : PermissionsAndroid.RESULTS.GRANTED;
+  await P2PVideoCall.markPermissionsRequested().catch(() => {});
 
-  const camera = cameraResult === PermissionsAndroid.RESULTS.GRANTED;
-  const microphone = micResult === PermissionsAndroid.RESULTS.GRANTED;
-  const localNetwork = localNetResult === PermissionsAndroid.RESULTS.GRANTED;
+  let results: Record<string, string> = {};
+  try {
+    results = await PermissionsAndroid.requestMultiple(toRequest);
+  } catch {
+    // Fallback to requesting individually if a platform/OEM rejects a combined request
+    for (const perm of toRequest) {
+      try {
+        results[perm] = await PermissionsAndroid.request(perm);
+      } catch {
+        results[perm] = PermissionsAndroid.RESULTS.DENIED;
+      }
+    }
+  }
+
+  const latest = await checkMediaPermissions();
+
+  const camera =
+    latest.camera ||
+    results[PermissionsAndroid.PERMISSIONS.CAMERA] ===
+      PermissionsAndroid.RESULTS.GRANTED;
+  const microphone =
+    latest.microphone ||
+    results[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO] ===
+      PermissionsAndroid.RESULTS.GRANTED;
+  const localNetwork =
+    !current.needsLocalNetworkPermission ||
+    latest.localNetwork ||
+    results[ACCESS_LOCAL_NETWORK_PERMISSION] ===
+      PermissionsAndroid.RESULTS.GRANTED;
+
   const neverAskAgain =
-    cameraResult === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN ||
-    micResult === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN ||
-    localNetResult === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN;
+    !(camera && microphone && localNetwork) &&
+    (Boolean(latest.neverAskAgain) ||
+      (!camera &&
+        results[PermissionsAndroid.PERMISSIONS.CAMERA] ===
+          PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) ||
+      (!microphone &&
+        results[PermissionsAndroid.PERMISSIONS.RECORD_AUDIO] ===
+          PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) ||
+      (!localNetwork &&
+        results[ACCESS_LOCAL_NETWORK_PERMISSION] ===
+          PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN));
 
   return {
     camera,

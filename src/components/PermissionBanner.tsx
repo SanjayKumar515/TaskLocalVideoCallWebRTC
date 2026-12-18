@@ -39,20 +39,21 @@ export function PermissionBanner({
       </View>
 
       <View style={styles.actions}>
-        <TouchableOpacity
-          style={styles.grantBtn}
-          onPress={onRequestPermissions}
-          activeOpacity={0.8}>
-          <Text style={styles.grantText}>Allow</Text>
-        </TouchableOpacity>
         {permissions.neverAskAgain ? (
           <TouchableOpacity
-            style={styles.settingsBtn}
+            style={styles.grantBtn}
             onPress={onOpenSettings}
             activeOpacity={0.8}>
-            <Text style={styles.settingsText}>Settings</Text>
+            <Text style={styles.grantText}>Settings</Text>
           </TouchableOpacity>
-        ) : null}
+        ) : (
+          <TouchableOpacity
+            style={styles.grantBtn}
+            onPress={onRequestPermissions}
+            activeOpacity={0.8}>
+            <Text style={styles.grantText}>Allow</Text>
+          </TouchableOpacity>
+        )}
       </View>
     </View>
   );

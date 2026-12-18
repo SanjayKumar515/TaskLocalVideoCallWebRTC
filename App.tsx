@@ -118,8 +118,10 @@ function App() {
       <IncomingCallModal
         visible={p2p.callState === 'incoming' && p2p.incomingCall !== null}
         incomingCall={p2p.incomingCall}
+        permissions={p2p.permissions}
         onAccept={p2p.acceptCall}
         onReject={p2p.rejectCall}
+        onOpenSettings={p2p.openAppSettings}
       />
 
       <DiagnosticsModal
